@@ -44,7 +44,8 @@ $current_due = null;
 if ($data && $data['pkg_id']) {
     try {
         require_once __DIR__ . '/../accounting/helpers.php';
-        $current_due = acc_outstanding_through_current_month((int)$data['pkg_id']);
+        // Same figure as the admit card download rule: one-time Project Fee excluded.
+        $current_due = acc_outstanding_through_current_month((int)$data['pkg_id'], true);
     } catch (Throwable $e) {
         // Silently ignore
     }
