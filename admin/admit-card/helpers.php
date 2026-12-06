@@ -830,7 +830,10 @@ function ac_check_access(int $admit_card_id, int $student_id): array
 
     $due = 0.0;
     if ($pkg_row) {
-        $due = acc_outstanding_through_current_month((int)$pkg_row['id']);
+        // The one-time Project Fee is NOT counted for the admit card rule:
+        // an unpaid Project Fee never blocks the download (it still shows as
+        // a due everywhere else).
+        $due = acc_outstanding_through_current_month((int)$pkg_row['id'], true);
     }
 
     if ($due > AC_DUE_THRESHOLD) {
@@ -914,9 +917,28 @@ function ac_student_due_today(int $student_id): float
 }
 
 /**
+ * Due used by the admit-card DOWNLOAD rule: same as ac_student_due_today()
+ * but WITHOUT the one-time Project Fee. Must match ac_check_access(). Do not
+ * use for due lists / reports of what a student owes (those keep the Project
+ * Fee). Cached per request.
+ */
+function ac_student_download_due(int $student_id): float
+{
+    static $cache = [];
+    if (array_key_exists($student_id, $cache)) return $cache[$student_id];
+
+    $st = db()->prepare('SELECT id FROM sfp_packages WHERE student_id = ? ORDER BY id DESC LIMIT 1');
+    $st->execute([$student_id]);
+    $pkg_id = (int)$st->fetchColumn();
+
+    return $cache[$student_id] = $pkg_id > 0 ? acc_outstanding_through_current_month($pkg_id, true) : 0.0;
+}
+
+/**
  * Download-eligibility summary of an admit card, using the exact rule of
- * ac_check_access(): a due as of today up to AC_DUE_THRESHOLD (৳500) is OK
- * (eligible to download); more than that blocks the download. Students
+ * ac_check_access(): a due as of today (excluding the one-time Project Fee)
+ * up to AC_DUE_THRESHOLD (৳500) is OK (eligible to download); more than that
+ * blocks the download. Students
  * with an admin override always count as eligible.
  *
  * @return array{total:int, eligible:int, blocked:int}
@@ -937,7 +959,7 @@ function ac_card_eligibility_summary(int $admit_card_id): array
 
     $eligible = 0;
     foreach ($ids as $sid) {
-        if (isset($ov[$sid]) || ac_student_due_today($sid) <= AC_DUE_THRESHOLD) $eligible++;
+        if (isset($ov[$sid]) || ac_student_download_due($sid) <= AC_DUE_THRESHOLD) $eligible++;
     }
     return ['total' => count($ids), 'eligible' => $eligible, 'blocked' => count($ids) - $eligible];
 }

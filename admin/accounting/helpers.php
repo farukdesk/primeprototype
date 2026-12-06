@@ -3448,8 +3448,13 @@ function acc_month_year_for_slot(int $start_month, int $start_year, int $offset)
  * Collect Payment "Current Dues" badge – so every student-facing surface
  * (My Finances, admit-card access check, student portal API) reports the same
  * amount the cashier sees on collect-payment.php.
+ *
+ * $exclude_project_fee: leave the one-time Project Fee out of the figure.
+ * Used ONLY by the admit-card download rule (a pending Project Fee must not
+ * block an admit card). Every other caller keeps the default (false), so the
+ * Project Fee is still counted as a due everywhere else.
  */
-function acc_outstanding_through_current_month(int $package_id): float
+function acc_outstanding_through_current_month(int $package_id, bool $exclude_project_fee = false): float
 {
     $db = db();
 
@@ -3516,7 +3521,7 @@ function acc_outstanding_through_current_month(int $package_id): float
 
     // One-time Project Fee falls due with the LAST month of the final semester
     $pf_out = (float)($t['project_fee']['out'] ?? 0);
-    if ($pf_out > 0) {
+    if (!$exclude_project_fee && $pf_out > 0) {
         $last_sf = $semesters ? $semesters[count($semesters) - 1] : null;
         $last_mr = ($last_sf && !empty($last_sf['monthly_rows']))
             ? $last_sf['monthly_rows'][count($last_sf['monthly_rows']) - 1] : null;
