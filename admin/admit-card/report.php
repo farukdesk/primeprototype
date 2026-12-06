@@ -254,7 +254,7 @@ if ($exam) {
     //    due as of today ≤ AC_DUE_THRESHOLD, or an admin override).
     foreach ($report as $did => &$dep) {
         foreach ($dep['students'] as $sid => $srow) {
-            $due = isset($overrides[$sid]) ? 0.0 : ac_student_due_today($sid);
+            $due = isset($overrides[$sid]) ? 0.0 : ac_student_download_due($sid);
             if (isset($overrides[$sid]) || $due <= AC_DUE_THRESHOLD) {
                 $dep['eligible']++;
             } else {
