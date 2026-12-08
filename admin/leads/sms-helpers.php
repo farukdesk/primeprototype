@@ -144,6 +144,60 @@ function leads_sms_send(array $creds, string $msisdn, string $message): array
     return [true, mb_substr(trim((string)$resp), 0, 200)];
 }
 
+// ── Saved message templates ──────────────────────────────────────────────────────────────────
+
+/**
+ * Create the template table on first use (idempotent).
+ * Returns false if the table could not be created (e.g. no CREATE privilege).
+ */
+function leads_sms_ensure_templates_table(): bool
+{
+    static $ok = null;
+    if ($ok !== null) {
+        return $ok;
+    }
+    try {
+        db()->exec(
+            'CREATE TABLE IF NOT EXISTS lead_sms_templates (
+                id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                title      VARCHAR(100) NOT NULL,
+                body       TEXT NOT NULL,
+                created_by INT UNSIGNED NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+        );
+        return $ok = true;
+    } catch (Throwable $e) {
+        return $ok = false;
+    }
+}
+
+/**
+ * All saved templates, A–Z by title.
+ *
+ * @return array<int,array{id:int,title:string,body:string,created_by:?int}>
+ */
+function leads_sms_templates_all(): array
+{
+    if (!leads_sms_ensure_templates_table()) {
+        return [];
+    }
+    try {
+        $rows = db()->query(
+            'SELECT id, title, body, created_by FROM lead_sms_templates ORDER BY title ASC, id ASC'
+        )->fetchAll();
+    } catch (Throwable $e) {
+        return [];
+    }
+    return array_map(static fn(array $r): array => [
+        'id'         => (int)$r['id'],
+        'title'      => (string)$r['title'],
+        'body'       => (string)$r['body'],
+        'created_by' => $r['created_by'] !== null ? (int)$r['created_by'] : null,
+    ], $rows);
+}
+
 /**
  * Build WHERE conditions for the leads list from a filter array
  * (same keys and rules as admin/leads/index.php).
