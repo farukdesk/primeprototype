@@ -143,6 +143,10 @@ $staff_users = db()->query(
 )->fetchAll();
 $semesters = leads_semester_list();
 
+// SMS (single + bulk)
+require_once __DIR__ . '/sms-helpers.php';
+$sms_ready = $is_staff && leads_sms_credentials() !== null;
+
 $dept_names = array_column($departments, 'name', 'id');
 $user_names = array_column($staff_users, 'full_name', 'id');
 
@@ -230,6 +234,11 @@ require_once __DIR__ . '/../includes/header.php';
         <nav aria-label="breadcrumb"><ol class="breadcrumb mb-0 small"><li class="breadcrumb-item"><a href="<?= APP_URL ?>">Dashboard</a></li><li class="breadcrumb-item active">Leads</li></ol></nav>
     </div>
     <div class="d-flex gap-2 align-items-center">
+        <?php if ($is_staff): ?>
+        <button type="button" class="btn btn-success btn-sm" data-bs-toggle="modal" data-bs-target="#smsModal" <?= $sms_ready ? '' : 'title="SMS gateway is not configured"' ?>>
+            <i class="fas fa-sms me-1"></i>Send SMS <span id="sms-btn-count" class="badge bg-light text-success ms-1 d-none">0</span>
+        </button>
+        <?php endif; ?>
         <details class="more-menu position-relative">
             <summary class="btn btn-outline-secondary btn-sm">More <i class="fas fa-chevron-down fa-xs ms-1"></i></summary>
             <div class="card shadow border position-absolute end-0 mt-1" style="z-index:100;min-width:210px">
@@ -429,6 +438,7 @@ require_once __DIR__ . '/../includes/header.php';
         <table class="table table-hover align-middle mb-0 leads-table">
             <thead class="table-light">
                 <tr>
+                    <th class="sms-cell" style="width:32px"><?php if ($is_staff): ?><input type="checkbox" class="form-check-input" id="lead-cb-all" title="Select all on this page" aria-label="Select all leads on this page"><?php endif; ?></th>
                     <th>Lead</th>
                     <th>Contact</th>
                     <th>Program</th>
@@ -446,6 +456,7 @@ require_once __DIR__ . '/../includes/header.php';
                     $view_url   = APP_URL . '/leads/view.php?id=' . $lead['id'];
                 ?>
                 <tr data-href="<?= $view_url ?>">
+                    <td class="sms-cell"><?php if ($is_staff): ?><input type="checkbox" class="form-check-input lead-cb" value="<?= (int)$lead['id'] ?>" aria-label="Select lead"><?php endif; ?></td>
                     <td>
                         <div class="d-flex align-items-center gap-2">
                             <div class="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0 fw-semibold text-white"
@@ -490,6 +501,9 @@ require_once __DIR__ . '/../includes/header.php';
                     <td class="text-end text-nowrap">
                         <div class="btn-group btn-group-sm" role="group">
                             <a href="<?= $view_url ?>" class="btn btn-outline-primary" title="View"><i class="fas fa-eye"></i></a>
+                            <?php if ($sms_ready): ?>
+                            <button type="button" class="btn btn-outline-success" title="Send SMS" data-bs-toggle="modal" data-bs-target="#smsModal" data-lead-id="<?= (int)$lead['id'] ?>" data-lead-name="<?= h($lead['first_name'] . ' ' . $lead['last_name']) ?>"><i class="fas fa-sms"></i></button>
+                            <?php endif; ?>
                             <?php if ($is_staff): ?>
                             <a href="<?= APP_URL ?>/leads/edit.php?id=<?= $lead['id'] ?>" class="btn btn-outline-secondary" title="Edit"><i class="fas fa-edit"></i></a>
                             <?php endif; ?>
@@ -589,7 +603,7 @@ require_once __DIR__ . '/../includes/header.php';
     // Clickable table rows (ignore clicks on links/buttons)
     document.querySelectorAll('tr[data-href]').forEach(function (tr) {
         tr.addEventListener('click', function (e) {
-            if (e.target.closest('a, button, form, input, select')) return;
+            if (e.target.closest('a, button, form, input, select, .sms-cell')) return;
             window.location = tr.dataset.href;
         });
     });
@@ -613,5 +627,181 @@ require_once __DIR__ . '/../includes/header.php';
     });
 })();
 </script>
+
+<?php if ($is_staff): ?>
+<!-- ── Send SMS modal ── -->
+<div class="modal fade" id="smsModal" tabindex="-1" aria-labelledby="smsModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <form method="post" action="<?= APP_URL ?>/leads/send-sms.php" class="modal-content" id="sms-form">
+            <?= csrf_field() ?>
+            <input type="hidden" name="filter_qs" value="<?= h($filter_qs) ?>">
+            <div id="sms-ids"></div>
+
+            <div class="modal-header">
+                <h5 class="modal-title" id="smsModalTitle"><i class="fas fa-sms me-2 text-success"></i>Send SMS</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+
+            <div class="modal-body">
+                <?php if (!$sms_ready): ?>
+                <div class="alert alert-warning small">
+                    <i class="fas fa-exclamation-triangle me-1"></i>
+                    No SMS gateway credentials found. Set the FastSMS BD API key and sender ID in the Admissions or Accounting settings, then come back.
+                </div>
+                <?php endif; ?>
+
+                <label class="form-label fw-semibold small mb-1">Recipients</label>
+                <div class="mb-3">
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="mode" id="sms-mode-selected" value="selected">
+                        <label class="form-check-label" for="sms-mode-selected" id="sms-mode-selected-label">Selected leads (<span id="sms-sel-count">0</span>)</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="mode" id="sms-mode-filtered" value="filtered"
+                               <?= ($total_rows < 1 || $total_rows > LEADS_SMS_MAX_RECIPIENTS) ? 'disabled' : '' ?>>
+                        <label class="form-check-label" for="sms-mode-filtered">
+                            All <strong><?= number_format($total_rows) ?></strong> lead(s) matching the current filters (all pages)
+                        </label>
+                        <?php if ($total_rows > LEADS_SMS_MAX_RECIPIENTS): ?>
+                        <div class="form-text text-danger">More than <?= LEADS_SMS_MAX_RECIPIENTS ?> leads match. Narrow the filters to send in batches.</div>
+                        <?php endif; ?>
+                    </div>
+                </div>
+
+                <label class="form-label fw-semibold small mb-1" for="sms-message">Message</label>
+                <textarea name="message" id="sms-message" class="form-control" rows="5" maxlength="640" required
+                          placeholder="Dear {{name}}, ..."></textarea>
+                <div class="d-flex justify-content-between align-items-center mt-1 flex-wrap gap-2">
+                    <div class="small text-muted">
+                        Insert:
+                        <?php foreach (['name', 'first_name', 'lead_number', 'program', 'department'] as $ph): ?>
+                        <button type="button" class="btn btn-outline-secondary btn-sm py-0 sms-ph" data-ph="{{<?= $ph ?>}}">{{<?= $ph ?>}}</button>
+                        <?php endforeach; ?>
+                    </div>
+                    <div class="small text-muted" id="sms-counter">0 chars · 0 SMS</div>
+                </div>
+                <div class="form-text">Bangla or other non-English text uses Unicode (70 chars per SMS). Placeholders are replaced per lead, so the final length can differ.</div>
+
+                <div class="form-check mt-3">
+                    <input class="form-check-input" type="checkbox" name="skip_closed" id="sms-skip-closed" value="1" checked>
+                    <label class="form-check-label small" for="sms-skip-closed">Skip leads marked <em>Not Interested</em> or <em>Converted</em></label>
+                </div>
+                <div class="form-text">Invalid numbers are skipped and the same number is only texted once. Every SMS is recorded in the lead's history.</div>
+            </div>
+
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-success btn-sm" id="sms-send-btn" <?= $sms_ready ? '' : 'disabled' ?>><i class="fas fa-paper-plane me-1"></i>Send</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+(function () {
+    var modal = document.getElementById('smsModal');
+    if (!modal) return;
+
+    var FILTERED_TOTAL = <?= (int)$total_rows ?>;
+    var master    = document.getElementById('lead-cb-all');
+    var form      = document.getElementById('sms-form');
+    var idsBox    = document.getElementById('sms-ids');
+    var rSel      = document.getElementById('sms-mode-selected');
+    var rFil      = document.getElementById('sms-mode-filtered');
+    var selLabel  = document.getElementById('sms-mode-selected-label');
+    var ta        = document.getElementById('sms-message');
+    var counter   = document.getElementById('sms-counter');
+    var btnCount  = document.getElementById('sms-btn-count');
+    var forcedIds = null;   // set when opened from a row's SMS button
+    var filteredAllowed = !rFil.disabled;
+
+    function boxes() { return Array.prototype.slice.call(document.querySelectorAll('.lead-cb')); }
+    function checkedIds() {
+        if (forcedIds) return forcedIds;
+        return boxes().filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+    }
+    function refreshBadge() {
+        var n = boxes().filter(function (c) { return c.checked; }).length;
+        btnCount.textContent = n;
+        btnCount.classList.toggle('d-none', n === 0);
+        if (master) {
+            var all = boxes();
+            master.checked = all.length > 0 && n === all.length;
+            master.indeterminate = n > 0 && n < all.length;
+        }
+    }
+
+    if (master) master.addEventListener('change', function () {
+        boxes().forEach(function (c) { c.checked = master.checked; });
+        refreshBadge();
+    });
+    boxes().forEach(function (c) { c.addEventListener('change', refreshBadge); });
+
+    modal.addEventListener('show.bs.modal', function (ev) {
+        var t = ev.relatedTarget;
+        forcedIds = (t && t.dataset && t.dataset.leadId) ? [t.dataset.leadId] : null;
+        var ids = checkedIds();
+
+        if (forcedIds) {
+            selLabel.textContent = 'This lead: ' + (t.dataset.leadName || '#' + forcedIds[0]);
+        } else {
+            selLabel.innerHTML = 'Selected leads (<span id="sms-sel-count">' + ids.length + '</span>)';
+        }
+        rSel.disabled = ids.length === 0;
+        rFil.disabled = !filteredAllowed || !!forcedIds;
+
+        if (ids.length > 0) rSel.checked = true;
+        else if (!rFil.disabled) rFil.checked = true;
+        else { rSel.checked = false; rFil.checked = false; }
+    });
+
+    function updateCounter() {
+        var v = ta.value, len = v.length;
+        var unicode = /[^\x00-\x7F]/.test(v);
+        var single = unicode ? 70 : 160, multi = unicode ? 67 : 153;
+        var parts = len === 0 ? 0 : (len <= single ? 1 : Math.ceil(len / multi));
+        counter.textContent = len + ' chars · ' + parts + ' SMS' + (unicode ? ' (Unicode)' : '');
+    }
+    ta.addEventListener('input', updateCounter);
+    updateCounter();
+
+    Array.prototype.forEach.call(document.querySelectorAll('.sms-ph'), function (b) {
+        b.addEventListener('click', function () {
+            var s = ta.selectionStart || 0, e = ta.selectionEnd || 0, ph = b.dataset.ph;
+            ta.value = ta.value.slice(0, s) + ph + ta.value.slice(e);
+            ta.focus();
+            ta.selectionStart = ta.selectionEnd = s + ph.length;
+            updateCounter();
+        });
+    });
+
+    form.addEventListener('submit', function (e) {
+        idsBox.innerHTML = '';
+        if (!rSel.checked && !rFil.checked) {
+            e.preventDefault();
+            alert('Choose who should receive the SMS.');
+            return;
+        }
+        if (!ta.value.trim()) { e.preventDefault(); return; }
+
+        var n;
+        if (rSel.checked) {
+            var ids = checkedIds();
+            ids.forEach(function (id) {
+                var i = document.createElement('input');
+                i.type = 'hidden'; i.name = 'ids[]'; i.value = id;
+                idsBox.appendChild(i);
+            });
+            n = ids.length;
+        } else {
+            n = FILTERED_TOTAL;
+        }
+        if (!confirm('Send this SMS to ' + n + ' lead(s)? This cannot be undone.')) e.preventDefault();
+    });
+
+    refreshBadge();
+})();
+</script>
+<?php endif; ?>
 
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>
