@@ -146,6 +146,7 @@ $semesters = leads_semester_list();
 // SMS (single + bulk)
 require_once __DIR__ . '/sms-helpers.php';
 $sms_ready = $is_staff && leads_sms_credentials() !== null;
+$sms_templates = $is_staff ? leads_sms_templates_all() : [];
 
 $dept_names = array_column($departments, 'name', 'id');
 $user_names = array_column($staff_users, 'full_name', 'id');
@@ -668,6 +669,14 @@ require_once __DIR__ . '/../includes/header.php';
                     </div>
                 </div>
 
+                <label class="form-label fw-semibold small mb-1" for="sms-tpl-select">Saved templates</label>
+                <div class="input-group input-group-sm mb-3">
+                    <select id="sms-tpl-select" class="form-select"></select>
+                    <button type="button" class="btn btn-outline-primary" id="sms-tpl-new" title="Save the message below as a new template"><i class="fas fa-save me-1"></i>Save as new</button>
+                    <button type="button" class="btn btn-outline-secondary" id="sms-tpl-upd" title="Overwrite the selected template with the message below" disabled><i class="fas fa-sync-alt me-1"></i>Update</button>
+                    <button type="button" class="btn btn-outline-danger" id="sms-tpl-del" title="Delete the selected template" disabled><i class="fas fa-trash"></i></button>
+                </div>
+
                 <label class="form-label fw-semibold small mb-1" for="sms-message">Message</label>
                 <textarea name="message" id="sms-message" class="form-control" rows="5" maxlength="640" required
                           placeholder="Dear {{name}}, ..."></textarea>
@@ -798,6 +807,119 @@ require_once __DIR__ . '/../includes/header.php';
         }
         if (!confirm('Send this SMS to ' + n + ' lead(s)? This cannot be undone.')) e.preventDefault();
     });
+
+    // ── Saved templates ──
+    var TPL_URL  = <?= json_encode(APP_URL . '/leads/sms-templates.php') ?>;
+    var TPL_CSRF = <?= json_encode(csrf_token()) ?>;
+    var tpls     = <?= json_encode($sms_templates, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
+    var tplSel = document.getElementById('sms-tpl-select');
+    var tplNew = document.getElementById('sms-tpl-new');
+    var tplUpd = document.getElementById('sms-tpl-upd');
+    var tplDel = document.getElementById('sms-tpl-del');
+
+    function tplCurrent() {
+        var id = tplSel.value;
+        if (!id) return null;
+        for (var i = 0; i < tpls.length; i++) if (String(tpls[i].id) === id) return tpls[i];
+        return null;
+    }
+    function tplSync() {
+        var has = !!tplCurrent();
+        tplUpd.disabled = !has;
+        tplDel.disabled = !has;
+    }
+    function tplRender(selectId) {
+        tplSel.innerHTML = '';
+        var first = document.createElement('option');
+        first.value = '';
+        first.textContent = tpls.length ? '\u2014 Choose a saved template \u2014' : '\u2014 No saved templates yet \u2014';
+        tplSel.appendChild(first);
+        tpls.forEach(function (t) {
+            var o = document.createElement('option');
+            o.value = t.id;
+            o.textContent = t.title;
+            tplSel.appendChild(o);
+        });
+        tplSel.value = selectId ? String(selectId) : '';
+        if (tplSel.value !== String(selectId || '')) tplSel.value = '';
+        tplSync();
+    }
+    function tplCall(data) {
+        var fd = new FormData();
+        Object.keys(data).forEach(function (k) { fd.append(k, data[k]); });
+        return fetch(TPL_URL, {
+            method: 'POST',
+            body: fd,
+            credentials: 'same-origin',
+            headers: { 'X-CSRF-Token': TPL_CSRF, 'Accept': 'application/json' }
+        }).then(function (r) {
+            return r.json().catch(function () { return { ok: false, error: 'Unexpected server response.' }; });
+        }).catch(function () {
+            return { ok: false, error: 'Network error. Please try again.' };
+        });
+    }
+    function tplHandle(res, selectId) {
+        if (Array.isArray(res.templates)) tpls = res.templates;
+        if (!res.ok) { alert(res.error || 'Something went wrong.'); tplRender(tplSel.value); return false; }
+        tplRender(selectId);
+        return true;
+    }
+
+    tplSel.addEventListener('change', function () {
+        var t = tplCurrent();
+        if (t) {
+            if (ta.value.trim() && ta.value.trim() !== t.body && !confirm('Replace the current message with this template?')) {
+                tplSel.value = '';
+                tplSync();
+                return;
+            }
+            ta.value = t.body;
+            updateCounter();
+            ta.focus();
+        }
+        tplSync();
+    });
+
+    tplNew.addEventListener('click', function () {
+        var body = ta.value.trim();
+        if (!body) { alert('Type a message first, then save it as a template.'); return; }
+        var title = prompt('Template name:', '');
+        if (title === null) return;
+        title = title.trim();
+        if (!title) { alert('Template name is required.'); return; }
+        tplNew.disabled = true;
+        tplCall({ action: 'save', title: title, body: body }).then(function (res) {
+            tplNew.disabled = false;
+            tplHandle(res, res.id);
+        });
+    });
+
+    tplUpd.addEventListener('click', function () {
+        var t = tplCurrent();
+        if (!t) return;
+        var body = ta.value.trim();
+        if (!body) { alert('Message is empty.'); return; }
+        var title = prompt('Template name:', t.title);
+        if (title === null) return;
+        title = title.trim();
+        if (!title) { alert('Template name is required.'); return; }
+        tplUpd.disabled = true;
+        tplCall({ action: 'save', id: t.id, title: title, body: body }).then(function (res) {
+            tplHandle(res, t.id);
+        });
+    });
+
+    tplDel.addEventListener('click', function () {
+        var t = tplCurrent();
+        if (!t) return;
+        if (!confirm('Delete template "' + t.title + '"?')) return;
+        tplDel.disabled = true;
+        tplCall({ action: 'delete', id: t.id }).then(function (res) {
+            tplHandle(res, '');
+        });
+    });
+
+    tplRender('');
 
     refreshBadge();
 })();
