@@ -211,6 +211,14 @@ $history = db()->prepare(
 $history->execute([$id]);
 $history = $history->fetchAll();
 
+// SMS entries (written by send-sms.php), newest first like $history
+$sms_history = array_values(array_filter(
+    $history,
+    static fn(array $r): bool => in_array($r['action'], ['sms_sent', 'sms_failed'], true)
+));
+$sms_sent_count   = count(array_filter($sms_history, static fn(array $r): bool => $r['action'] === 'sms_sent'));
+$sms_failed_count = count($sms_history) - $sms_sent_count;
+
 $assignments = db()->prepare(
     'SELECT la.*, u.full_name, u.username, ab.full_name AS assigned_by_name
      FROM lead_assignments la
@@ -658,6 +666,56 @@ require_once __DIR__ . '/../includes/header.php';
             </div>
         </div>
 
+        <!-- SMS History -->
+        <div class="card border-0 shadow-sm mb-4" id="sms-history">
+            <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+                <span><i class="fas fa-sms me-2 text-success"></i>SMS History</span>
+                <span>
+                    <span class="badge bg-success" title="Sent"><?= $sms_sent_count ?> sent</span>
+                    <?php if ($sms_failed_count > 0): ?>
+                    <span class="badge bg-danger ms-1" title="Failed"><?= $sms_failed_count ?> failed</span>
+                    <?php endif; ?>
+                </span>
+            </div>
+            <div class="card-body p-0">
+                <?php if ($sms_history): ?>
+                <div style="max-height:420px;overflow-y:auto">
+                    <?php foreach ($sms_history as $sm):
+                        $sm_ok     = $sm['action'] === 'sms_sent';
+                        $sm_number = '';
+                        $sm_error  = '';
+                        if (preg_match('/^SMS (?:sent|failed) to (\d+)(?: \((.*)\))? by /s', (string)($sm['description'] ?? ''), $sm_m)) {
+                            $sm_number = $sm_m[1];
+                            $sm_error  = $sm_m[2] ?? '';
+                        }
+                    ?>
+                    <div class="p-3 border-bottom">
+                        <div class="d-flex justify-content-between align-items-start flex-wrap gap-1 mb-1">
+                            <div class="small">
+                                <?php if ($sm_ok): ?>
+                                <span class="badge bg-success"><i class="fas fa-check me-1"></i>Sent</span>
+                                <?php else: ?>
+                                <span class="badge bg-danger"><i class="fas fa-times me-1"></i>Failed</span>
+                                <?php endif; ?>
+                                <?php if ($sm_number !== ''): ?>
+                                <span class="text-muted ms-2"><i class="fas fa-mobile-alt me-1"></i><?= h($sm_number) ?></span>
+                                <?php endif; ?>
+                            </div>
+                            <div class="text-muted" style="font-size:.75rem"><?= h($sm['actor_name'] ?? 'System') ?> &middot; <?= date('d M Y, h:i A', strtotime($sm['created_at'])) ?></div>
+                        </div>
+                        <div class="rounded bg-light border px-3 py-2 small"><?= nl2br(h((string)($sm['new_value'] ?? ''))) ?></div>
+                        <?php if (!$sm_ok && $sm_error !== ''): ?>
+                        <div class="small text-danger mt-1"><i class="fas fa-exclamation-circle me-1"></i><?= h($sm_error) ?></div>
+                        <?php endif; ?>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+                <?php else: ?>
+                <p class="text-muted small p-3 mb-0">No SMS sent to this lead yet. Use <strong>Send SMS</strong> on the <a href="<?= APP_URL ?>/leads/index.php">leads list</a>.</p>
+                <?php endif; ?>
+            </div>
+        </div>
+
         <!-- History -->
         <div class="card border-0 shadow-sm mb-4" id="history">
             <div class="card-header bg-white fw-semibold d-flex justify-content-between">
@@ -683,6 +741,9 @@ require_once __DIR__ . '/../includes/header.php';
                                     'appointment_updated'  => 'fas fa-calendar-check text-primary',
                                     'fb_message_received'  => 'fab fa-facebook-messenger text-primary',
                                     'fb_message_sent'      => 'fab fa-facebook-messenger text-success',
+                                    'sms_sent'             => 'fas fa-sms text-success',
+                                    'sms_failed'           => 'fas fa-sms text-danger',
+                                    'call_logged'          => 'fas fa-phone-alt text-success',
                                 ];
                                 $icon = $icons[$h_item['action']] ?? 'fas fa-circle text-muted';
                                 ?>
